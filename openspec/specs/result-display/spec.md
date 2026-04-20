@@ -35,3 +35,21 @@ The client SHALL preserve the distinction between successful, low-confidence, an
 #### Scenario: Failed result
 - **WHEN** the analysis outcome fails technically
 - **THEN** the app presents an error-oriented state rather than displaying misleading analysis feedback, and SHALL NOT display exercise-specific shooting guidance
+
+### Requirement: The iOS client SHALL provide a full feedback detail view when actionable feedbacks exist
+When a successful analysis result contains one or more feedback items, the iOS client SHALL offer a dedicated detail view that exposes all structured feedback fields to the user.
+
+#### Scenario: User opens the full feedback list
+- **WHEN** the analysis outcome is `status: success` and `feedbacks` is non-empty
+- **THEN** the result screen presents a primary "全部问题" CTA that opens a sheet listing all feedback items
+- **AND** each item displays its severity label ("严重" for major / "建议" for minor / "提示" for info) and title in a collapsed row
+- **AND** the first item is expanded by default
+
+#### Scenario: User expands a feedback item
+- **WHEN** the user taps a collapsed feedback row
+- **THEN** the row expands to reveal the problem description, how-to-fix guidance, memory cue, and an optional video clip thumbnail
+- **AND** tapping the thumbnail opens a full-screen video player seeking to the clip start position
+
+#### Scenario: No actionable feedbacks
+- **WHEN** the analysis outcome is `status: success` and `feedbacks` is empty
+- **THEN** the "全部问题" CTA is NOT shown

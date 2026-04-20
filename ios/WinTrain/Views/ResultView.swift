@@ -17,9 +17,15 @@ struct ResultView: View {
         case needsImprovement
     }
 
+    private enum ActiveSheet: Identifiable {
+        case clipPlayer
+        case feedbackDetail
+        var id: Self { self }
+    }
+
     @EnvironmentObject private var router: AppRouter
     let context: ResultScreenContext
-    @State private var showClipPlayer = false
+    @State private var activeSheet: ActiveSheet?
 
     private var exercise: Exercise {
         Exercise.find(context.exerciseID)
@@ -228,9 +234,17 @@ struct ResultView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(AppSurfaceBackground())
-        .sheet(isPresented: $showClipPlayer) {
-            if let localClipURL {
-                ClipPlayerSheet(videoURL: localClipURL)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .clipPlayer:
+                if let localClipURL {
+                    ClipPlayerSheet(videoURL: localClipURL)
+                }
+            case .feedbackDetail:
+                FeedbackDetailSheet(
+                    feedbacks: result?.feedbacks ?? [],
+                    videoURL: localClipURL
+                )
             }
         }
     }
@@ -342,6 +356,27 @@ struct ResultView: View {
         }
     }
 
+    private func weakButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(AppTheme.primary)
+                Text(title)
+            }
+            .font(.system(size: 17, weight: .bold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .foregroundStyle(Color.white.opacity(0.92))
+            .background(AppTheme.card)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var successBody: some View {
         VStack(spacing: 0) {
             VStack(spacing: 16) {
@@ -408,7 +443,7 @@ struct ResultView: View {
 
                 if canShowVideoPlayback {
                     Button {
-                        showClipPlayer = true
+                        activeSheet = .clipPlayer
                     } label: {
                         ZStack {
                             ClipPreviewThumbnailView(videoURL: localClipURL)
@@ -454,40 +489,32 @@ struct ResultView: View {
             .padding(.horizontal, 24)
 
             VStack(spacing: 16) {
-                if context.source == .analysis {
+                if result?.feedbacks.isEmpty == false {
                     AppPrimaryButton(
-                        title: "查看历史记录",
-                        icon: "clock.arrow.circlepath",
+                        title: "全部问题",
+                        icon: "list.bullet.rectangle",
                         cornerRadius: 12
                     ) {
+                        activeSheet = .feedbackDetail
+                    }
+                }
+
+                if context.source == .analysis {
+                    weakButton(title: "查看历史记录", icon: "clock.arrow.circlepath") {
                         router.selectTab(.history)
                     }
                 }
 
-                Button {
+                weakButton(
+                    title: context.source == .history ? "返回记录列表" : "重新分析",
+                    icon: context.source == .history ? "list.bullet" : "arrow.clockwise"
+                ) {
                     if context.source == .history {
                         router.selectTab(.history)
                     } else {
                         router.replaceTop(with: .analyzing(exerciseID: exercise.id))
                     }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: context.source == .history ? "list.bullet" : "arrow.clockwise")
-                            .foregroundStyle(AppTheme.primary)
-                        Text(context.source == .history ? "返回记录列表" : "重新分析")
-                    }
-                    .font(.system(size: 17, weight: .bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .background(AppTheme.card)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.white.opacity(0.1), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.plain)
             }
             .frame(maxWidth: 480)
             .padding(.horizontal, 24)
@@ -514,6 +541,7 @@ private struct ClipPlayerSheet: View {
     ]
 
     let videoURL: URL
+    var startSeconds: Double = 0
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var isPlaying = false
@@ -631,7 +659,10 @@ private struct ClipPlayerSheet: View {
                     }
                 }
                 .onAppear {
-                    player.seek(to: .zero)
+                    let seekTime = startSeconds > 0
+                        ? CMTime(seconds: startSeconds, preferredTimescale: 600)
+                        : .zero
+                    player.seek(to: seekTime, toleranceBefore: .zero, toleranceAfter: .zero)
                     startPlayback()
                 }
             } else {
@@ -960,5 +991,195 @@ private struct ObliqueQuoteText: UIViewRepresentable {
                 .paragraphStyle: paragraphStyle,
             ]
         )
+    }
+}
+
+private struct SeverityBadge: View {
+    let severity: String
+
+    private var label: String {
+        switch severity {
+        case "major": return "严重"
+        case "minor": return "建议"
+        default: return "提示"
+        }
+    }
+
+    private var color: Color {
+        switch severity {
+        case "major": return AppTheme.danger
+        case "minor": return Color(hex: "#FCD34D")
+        default: return AppTheme.textSecondary
+        }
+    }
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 11, weight: .heavy))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.12))
+            .overlay(Capsule().stroke(color.opacity(0.3), lineWidth: 1))
+            .clipShape(Capsule())
+    }
+}
+
+private struct PlayingClip: Identifiable {
+    let id = UUID()
+    let videoURL: URL
+    let startSeconds: Double
+}
+
+private struct FeedbackDetailSheet: View {
+    let feedbacks: [FeedbackItem]
+    let videoURL: URL?
+    @Environment(\.dismiss) private var dismiss
+    @State private var playingClip: PlayingClip?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("全部问题")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(AppTheme.border)
+                .frame(height: 1)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(Array(feedbacks.enumerated()), id: \.element.rank) { index, feedback in
+                        FeedbackDetailRow(
+                            feedback: feedback,
+                            videoURL: videoURL,
+                            playingClip: $playingClip,
+                            initiallyExpanded: index == 0
+                        )
+                        Rectangle()
+                            .fill(AppTheme.border)
+                            .frame(height: 1)
+                    }
+                }
+                .padding(.bottom, 40)
+            }
+        }
+        .background(AppTheme.background)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .fullScreenCover(item: $playingClip) { clip in
+            ClipPlayerSheet(videoURL: clip.videoURL, startSeconds: clip.startSeconds)
+        }
+    }
+}
+
+private struct FeedbackDetailRow: View {
+    let feedback: FeedbackItem
+    let videoURL: URL?
+    @Binding var playingClip: PlayingClip?
+
+    @State private var isExpanded: Bool
+
+    init(feedback: FeedbackItem, videoURL: URL?, playingClip: Binding<PlayingClip?>, initiallyExpanded: Bool = false) {
+        self.feedback = feedback
+        self.videoURL = videoURL
+        self._playingClip = playingClip
+        self._isExpanded = State(initialValue: initiallyExpanded)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    SeverityBadge(severity: feedback.severity)
+                    Text(feedback.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !feedback.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(feedback.description)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.85))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if !feedback.howToFix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("如何改进")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .tracking(1.2)
+                            Text(feedback.howToFix)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if !feedback.cue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("\"\(feedback.cue)\"")
+                            .font(.system(size: 15, weight: .semibold).italic())
+                            .foregroundStyle(AppTheme.primary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+
+                    if let videoURL, let clip = feedback.clip {
+                        clipThumbnail(videoURL: videoURL, startSeconds: Double(clip.startMS) / 1000.0)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func clipThumbnail(videoURL: URL, startSeconds: Double) -> some View {
+        Button {
+            playingClip = PlayingClip(videoURL: videoURL, startSeconds: startSeconds)
+        } label: {
+            ZStack {
+                ClipPreviewThumbnailView(videoURL: videoURL)
+                    .overlay(Color.black.opacity(0.3))
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 48, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

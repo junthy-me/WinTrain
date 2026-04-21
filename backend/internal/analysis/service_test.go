@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -288,5 +289,77 @@ func TestExtractJSONObject(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProviderPayloadForLog_RedactsVideoContentAndKeepsPrompt(t *testing.T) {
+	payload := map[string]any{
+		"model": "qwen-test",
+		"messages": []map[string]any{
+			{
+				"role":    "system",
+				"content": "SYSTEM PROMPT",
+			},
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type": "video_url",
+						"video_url": map[string]any{
+							"url": "data:video/mp4;base64,AAAASECRET",
+						},
+						"fps": float64(2),
+					},
+					{
+						"type": "text",
+						"text": "请分析这段视频",
+					},
+				},
+			},
+		},
+	}
+
+	preview := providerPayloadForLog(payload, "/tmp/barbell-row.mp4")
+
+	if !strings.Contains(preview, "SYSTEM PROMPT") {
+		t.Fatal("expected prompt text to be present in log preview")
+	}
+	if !strings.Contains(preview, "<video-content-redacted:barbell-row.mp4>") {
+		t.Fatal("expected video content placeholder to be present in log preview")
+	}
+	if !strings.Contains(preview, "<video-file:barbell-row.mp4>") {
+		t.Fatal("expected video file placeholder to be present in log preview")
+	}
+	if strings.Contains(preview, "AAAASECRET") {
+		t.Fatal("expected raw video content to be redacted from log preview")
+	}
+}
+
+func TestBuildVideoContent_PutsFPSAtTopLevel(t *testing.T) {
+	tempFile, err := os.CreateTemp(t.TempDir(), "video-*.mp4")
+	if err != nil {
+		t.Fatalf("create temp file: %v", err)
+	}
+	defer tempFile.Close()
+
+	if _, err := tempFile.Write([]byte("test-video")); err != nil {
+		t.Fatalf("write temp file: %v", err)
+	}
+
+	content, err := buildVideoContent(tempFile.Name(), 3)
+	if err != nil {
+		t.Fatalf("buildVideoContent returned error: %v", err)
+	}
+
+	if got, ok := content["fps"].(int); !ok || got != 3 {
+		t.Fatalf("expected top-level fps=3, got %#v", content["fps"])
+	}
+
+	videoURL, ok := content["video_url"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected video_url object, got %#v", content["video_url"])
+	}
+	if _, exists := videoURL["fps"]; exists {
+		t.Fatalf("expected video_url.fps to be absent, got %#v", videoURL["fps"])
 	}
 }

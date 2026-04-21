@@ -24,6 +24,7 @@ func main() {
 	}
 
 	logger := logging.New()
+	slog.SetDefault(logger)
 	logger.Info("analysis_provider_selected",
 		slog.String("mode", cfg.AnalysisMode),
 		slog.String("provider", cfg.AnalysisProviderLabel()),

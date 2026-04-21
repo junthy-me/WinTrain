@@ -1,17 +1,20 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"wintrain/backend/internal/config"
 	"wintrain/backend/internal/domain"
@@ -196,6 +199,11 @@ type OpenAICompatibleProvider struct {
 func (p *OpenAICompatibleProvider) Analyze(ctx context.Context, request ProviderRequest) (*ProviderResponse, error) {
 	videoPart, err := buildVideoContent(request.VideoPath, p.VideoFPS)
 	if err != nil {
+		slog.Error("analysis_provider_prepare_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.String("video_path", request.VideoPath),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 
@@ -228,6 +236,15 @@ func (p *OpenAICompatibleProvider) Analyze(ctx context.Context, request Provider
 		return nil, err
 	}
 	baseURL := defaultIfEmpty(strings.TrimRight(p.BaseURL, "/"), defaultDashScopeBaseURL)
+	slog.Info("analysis_provider_request",
+		slog.Time("requested_at", time.Now()),
+		slog.String("exercise_id", request.ExerciseID),
+		slog.String("model", defaultIfEmpty(p.Model, defaultQwenModel)),
+		slog.String("base_url", baseURL),
+		slog.Float64("temperature", p.Temperature),
+		slog.Int("video_fps", p.VideoFPS),
+		slog.String("request_body", providerPayloadForLog(payload, request.VideoPath)),
+	)
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", strings.NewReader(string(requestBytes)))
 	if err != nil {
 		return nil, err
@@ -237,11 +254,25 @@ func (p *OpenAICompatibleProvider) Analyze(ctx context.Context, request Provider
 
 	httpResponse, err := p.Client.Do(httpRequest)
 	if err != nil {
+		slog.Error("analysis_provider_http_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.String("model", defaultIfEmpty(p.Model, defaultQwenModel)),
+			slog.String("base_url", baseURL),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 	defer httpResponse.Body.Close()
 
 	if httpResponse.StatusCode >= http.StatusBadRequest {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(httpResponse.Body, 16*1024))
+		slog.Error("analysis_provider_http_status_error",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.String("model", defaultIfEmpty(p.Model, defaultQwenModel)),
+			slog.String("base_url", baseURL),
+			slog.Int("status_code", httpResponse.StatusCode),
+			slog.String("response_body", string(bodyBytes)),
+		)
 		return nil, fmt.Errorf("provider status %d", httpResponse.StatusCode)
 	}
 
@@ -253,14 +284,25 @@ func (p *OpenAICompatibleProvider) Analyze(ctx context.Context, request Provider
 		} `json:"choices"`
 	}
 	if err := json.NewDecoder(httpResponse.Body).Decode(&envelope); err != nil {
+		slog.Error("analysis_provider_decode_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 	if len(envelope.Choices) == 0 {
+		slog.Error("analysis_provider_no_choices",
+			slog.String("exercise_id", request.ExerciseID),
+		)
 		return nil, errors.New("provider returned no choices")
 	}
 
 	responseText, err := extractResponseText(envelope.Choices[0].Message.Content)
 	if err != nil {
+		slog.Error("analysis_provider_extract_text_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 	slog.Info("analysis_provider_raw_response",
@@ -271,9 +313,19 @@ func (p *OpenAICompatibleProvider) Analyze(ctx context.Context, request Provider
 	var parsed ProviderResponse
 	jsonBytes, err := extractJSONObject(responseText)
 	if err != nil {
+		slog.Error("analysis_provider_extract_json_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.String("response_text", responseText),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
+		slog.Error("analysis_provider_unmarshal_failed",
+			slog.String("exercise_id", request.ExerciseID),
+			slog.String("response_json", string(jsonBytes)),
+			slog.Any("error", err),
+		)
 		return nil, err
 	}
 	return &parsed, nil
@@ -417,14 +469,15 @@ func buildVideoContent(videoPath string, fps int) (map[string]any, error) {
 	videoURL := map[string]any{
 		"url": "data:" + detectVideoMIME(filepath.Ext(videoPath)) + ";base64," + base64.StdEncoding.EncodeToString(content),
 	}
-	if fps > 0 {
-		videoURL["fps"] = fps
-	}
-
-	return map[string]any{
+	result := map[string]any{
 		"type":      "video_url",
 		"video_url": videoURL,
-	}, nil
+	}
+	if fps > 0 {
+		result["fps"] = fps
+	}
+
+	return result, nil
 }
 
 func detectVideoMIME(extension string) string {
@@ -445,6 +498,97 @@ func defaultIfEmpty(value string, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func providerPayloadForLog(payload map[string]any, videoPath string) string {
+	sanitized := sanitizePayloadForLog(payload, videoPath)
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(sanitized); err != nil {
+		return "<failed to marshal sanitized provider payload>"
+	}
+	return strings.TrimSpace(buffer.String())
+}
+
+func sanitizePayloadForLog(payload map[string]any, videoPath string) map[string]any {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return map[string]any{
+			"payload_preview_error": err.Error(),
+			"video_file_placeholder": videoFilePlaceholder(videoPath),
+		}
+	}
+
+	var cloned map[string]any
+	if err := json.Unmarshal(raw, &cloned); err != nil {
+		return map[string]any{
+			"payload_preview_error": err.Error(),
+			"video_file_placeholder": videoFilePlaceholder(videoPath),
+		}
+	}
+
+	messages, ok := cloned["messages"].([]any)
+	if !ok {
+		cloned["video_file_placeholder"] = videoFilePlaceholder(videoPath)
+		return cloned
+	}
+
+	for _, message := range messages {
+		messageMap, ok := message.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		contentItems, ok := messageMap["content"].([]any)
+		if !ok {
+			continue
+		}
+
+		for _, item := range contentItems {
+			itemMap, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+				switch itemType, _ := itemMap["type"].(string); itemType {
+			case "video_url":
+				itemMap["video_url"] = map[string]any{
+					"url": videoContentPlaceholder(videoPath),
+				}
+				copyVideoFPS(itemMap)
+				itemMap["source_file"] = videoFilePlaceholder(videoPath)
+			case "input_file":
+				itemMap["file_data"] = "<file-content-redacted>"
+				itemMap["source_file"] = videoFilePlaceholder(videoPath)
+			}
+		}
+	}
+
+	return cloned
+}
+
+func copyVideoFPS(item map[string]any) {
+	fps, ok := item["fps"]
+	if !ok {
+		return
+	}
+	item["fps"] = fps
+}
+
+func videoContentPlaceholder(videoPath string) string {
+	filename := filepath.Base(strings.TrimSpace(videoPath))
+	if filename == "." || filename == "" {
+		filename = "unknown-video-file"
+	}
+	return fmt.Sprintf("<video-content-redacted:%s>", filename)
+}
+
+func videoFilePlaceholder(videoPath string) string {
+	filename := filepath.Base(strings.TrimSpace(videoPath))
+	if filename == "." || filename == "" {
+		return "<video-file:unknown>"
+	}
+	return fmt.Sprintf("<video-file:%s>", filename)
 }
 
 func stringPointer(value string) *string {

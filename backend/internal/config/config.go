@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Address              string
 	MaxUploadBytes       int64
+	DebugKeepUploads     bool
 	AnalysisTimeout      time.Duration
 	ProviderTimeout      time.Duration
 	QuotaSnapshotTTL     time.Duration
@@ -45,6 +46,7 @@ func Load() Config {
 	return Config{
 		Address:              envOrDefault("WINTRAIN_HTTP_ADDR", ":8080"),
 		MaxUploadBytes:       envOrDefaultInt64("WINTRAIN_MAX_UPLOAD_BYTES", 200*1024*1024),
+		DebugKeepUploads:     envOrDefaultBool("WINTRAIN_DEBUG_KEEP_UPLOADS", false),
 		AnalysisTimeout:      envOrDefaultDuration("WINTRAIN_ANALYSIS_TIMEOUT", 75*time.Second),
 		ProviderTimeout:      envOrDefaultDuration("WINTRAIN_PROVIDER_TIMEOUT", 45*time.Second),
 		QuotaSnapshotTTL:     envOrDefaultDuration("WINTRAIN_QUOTA_TTL", 5*time.Minute),
@@ -142,6 +144,18 @@ func envOrDefaultDuration(key string, fallback time.Duration) time.Duration {
 	if value := os.Getenv(key); value != "" {
 		if parsed, err := time.ParseDuration(value); err == nil {
 			return parsed
+		}
+	}
+	return fallback
+}
+
+func envOrDefaultBool(key string, fallback bool) bool {
+	if value := strings.TrimSpace(strings.ToLower(os.Getenv(key))); value != "" {
+		switch value {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
 		}
 	}
 	return fallback

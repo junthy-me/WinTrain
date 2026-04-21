@@ -1,10 +1,18 @@
 import Foundation
+import os
 
 struct ImportedVideoStore {
-    private let fileManager: FileManager
+    private enum DebugConfig {
+        static let keepImportedVideosEnvKey = "WINTRAIN_DEBUG_KEEP_IMPORTED_VIDEOS"
+    }
 
-    init(fileManager: FileManager = .default) {
+    private let fileManager: FileManager
+    private let keepImportedVideos: Bool
+    private static let logger = Logger(subsystem: "com.wintrain.app", category: "imported-video-store")
+
+    init(fileManager: FileManager = .default, processInfo: ProcessInfo = .processInfo) {
         self.fileManager = fileManager
+        self.keepImportedVideos = Self.loadKeepImportedVideos(from: processInfo)
     }
 
     func importVideo(from sourceURL: URL) throws -> URL {
@@ -20,11 +28,18 @@ struct ImportedVideoStore {
         }
 
         try fileManager.copyItem(at: sourceURL, to: destinationURL)
+        if keepImportedVideos {
+            Self.logger.info("Imported analysis video retained at path=\(destinationURL.path, privacy: .public)")
+        }
         return destinationURL
     }
 
     func removeImportedVideo(at url: URL?) {
         guard let url else { return }
+        if keepImportedVideos {
+            Self.logger.info("Skipping imported analysis video cleanup for path=\(url.path, privacy: .public)")
+            return
+        }
         try? fileManager.removeItem(at: url)
     }
 
@@ -34,5 +49,17 @@ struct ImportedVideoStore {
         let destinationDirectory = appDirectory.appending(path: directoryName, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
         return destinationDirectory
+    }
+
+    private static func loadKeepImportedVideos(from processInfo: ProcessInfo) -> Bool {
+        let rawValue = processInfo.environment[DebugConfig.keepImportedVideosEnvKey]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch rawValue {
+        case "1", "true", "yes", "on":
+            return true
+        default:
+            return false
+        }
     }
 }

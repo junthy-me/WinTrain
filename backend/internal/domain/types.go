@@ -33,6 +33,7 @@ type AnalysisResponse struct {
 	MemoryCue           *string       `json:"memory_cue,omitempty"`
 	Feedbacks           []Feedback    `json:"feedbacks"`
 	LowConfidenceReason *string       `json:"low_confidence_reason"`
+	WeightKg            *float64      `json:"weight_kg,omitempty"`
 	Quota               QuotaSnapshot `json:"quota"`
 }
 

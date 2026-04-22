@@ -14,6 +14,16 @@ struct GuideView: View {
     @State private var pickerSource: VideoCapturePicker.Source?
     @State private var showFullImage = false
     @State private var showSourceDialog = false
+    @State private var weightInput: String = ""
+    @State private var weightUnit: WeightUnit = WeightUnitPreference.read()
+
+    /// Validated weight in kg, or nil when input is empty / out of range.
+    private var resolvedWeightKg: Double? {
+        guard let raw = Double(weightInput.trimmingCharacters(in: .whitespaces)), raw > 0 else { return nil }
+        let kg = weightUnit == .lb ? WeightConverter.lbToKg(raw) : raw
+        guard kg >= 0.5 && kg <= 500 else { return nil }
+        return kg
+    }
 
     private var cameraHeight: String {
         exercise.guideCameraHeight
@@ -121,6 +131,8 @@ struct GuideView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
+                        weightInputBlock
+
                         AppPrimaryButton(title: "开始拍摄", icon: "video.fill", cornerRadius: 16) {
                             showSourceDialog = true
                         }
@@ -178,6 +190,94 @@ struct GuideView: View {
         }
     }
 
+    private var weightInputBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppTheme.primary.opacity(0.2))
+                    .frame(width: Layout.sectionIconSize, height: Layout.sectionIconSize)
+                    .overlay {
+                        Image(systemName: "scalemass")
+                            .font(.system(size: Layout.sectionIconGlyphSize, weight: .semibold))
+                            .foregroundStyle(AppTheme.primary)
+                    }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("本次训练重量")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("可选，不填跳过")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                TextField("输入重量", text: $weightInput)
+                    .keyboardType(.decimalPad)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(AppTheme.background.opacity(0.6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                HStack(spacing: 0) {
+                    ForEach(WeightUnit.allCases, id: \.self) { unit in
+                        let isSelected = weightUnit == unit
+                        Button {
+                            switchUnit(to: unit)
+                        } label: {
+                            Text(unit.label)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(isSelected ? AppTheme.background : AppTheme.textSecondary)
+                                .frame(width: 40, height: 42)
+                                .background(isSelected ? AppTheme.primary : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(AppTheme.background.opacity(0.6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(AppTheme.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+        }
+        .padding(16)
+        .background(AppTheme.card.opacity(0.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.05), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func switchUnit(to newUnit: WeightUnit) {
+        guard newUnit != weightUnit else { return }
+        if let raw = Double(weightInput.trimmingCharacters(in: .whitespaces)), raw > 0 {
+            let converted: Double
+            if newUnit == .lb {
+                converted = WeightConverter.kgToLb(raw)
+            } else {
+                converted = WeightConverter.lbToKg(raw)
+            }
+            let rounded = (converted * 10).rounded() / 10
+            weightInput = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+        }
+        weightUnit = newUnit
+        WeightUnitPreference.write(newUnit)
+    }
+
     private func guideBlock<Content: View>(icon: String, title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
@@ -222,7 +322,7 @@ struct GuideView: View {
     }
 
     private func handlePickedVideo(_ url: URL) {
-        flowViewModel.prepare(exercise: exercise, videoURL: url)
+        flowViewModel.prepare(exercise: exercise, videoURL: url, weightKg: resolvedWeightKg)
         router.push(.analyzing(exerciseID: exercise.id))
     }
 }

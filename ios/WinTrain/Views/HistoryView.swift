@@ -7,6 +7,7 @@ struct HistoryView: View {
     @State private var selectedExerciseID = "all"
     @State private var selectedDate: Date?
     @State private var showCalendar = false
+    @State private var weightEditRecord: HistoryRecord?
 
     private var selectedBodyPart: ExerciseBodyPart? {
         ExerciseBodyPart(rawValue: selectedBodyPartID)
@@ -98,6 +99,10 @@ struct HistoryView: View {
                     onClose: { showCalendar = false }
                 )
             }
+        }
+        .sheet(item: $weightEditRecord) { record in
+            WeightEditSheet(record: record)
+                .environmentObject(historyStore)
         }
         .onChange(of: selectedBodyPartID) { _ in
             if selectedExerciseID == "all" {
@@ -220,9 +225,7 @@ struct HistoryView: View {
     }
 
     private func historyCard(_ record: HistoryRecord) -> some View {
-        let exercise = Exercise.find(record.exerciseID)
-
-        return Button {
+        Button {
             router.push(.result(.history(record)))
         } label: {
             AppCard(padding: 0, cornerRadius: 16) {
@@ -281,10 +284,18 @@ struct HistoryView: View {
                     .padding(.horizontal, 16)
 
                     HStack {
-                        HStack(spacing: 24) {
-                            historyMetric(title: "重量", value: exercise.defaultWeight)
-                            historyMetric(title: "次数", value: exercise.defaultReps)
+                        Button {
+                            weightEditRecord = record
+                        } label: {
+                            if let weightKg = record.weightKg {
+                                historyMetric(title: "重量", value: WeightConverter.display(weightKg, unit: record.weightUnit))
+                            } else {
+                                Label("添加重量", systemImage: "plus")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
                         }
+                        .buttonStyle(.plain)
 
                         Spacer()
 
@@ -362,6 +373,137 @@ struct HistoryView: View {
             return AppTheme.warning
         }
         return AppTheme.textSecondary
+    }
+}
+
+private struct WeightEditSheet: View {
+    let record: HistoryRecord
+    @EnvironmentObject private var historyStore: HistoryStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var weightInput: String
+    @State private var weightUnit: WeightUnit
+
+    init(record: HistoryRecord) {
+        self.record = record
+        let unit = record.weightUnit
+        _weightUnit = State(initialValue: unit)
+        if let kg = record.weightKg {
+            let displayValue = unit == .lb ? WeightConverter.kgToLb(kg) : kg
+            let rounded = (displayValue * 10).rounded() / 10
+            _weightInput = State(initialValue: rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded))
+        } else {
+            _weightInput = State(initialValue: "")
+        }
+    }
+
+    private var resolvedKg: Double? {
+        guard let raw = Double(weightInput.trimmingCharacters(in: .whitespaces)), raw > 0 else { return nil }
+        let kg = weightUnit == .lb ? WeightConverter.lbToKg(raw) : raw
+        guard kg >= 0.5 && kg <= 500 else { return nil }
+        return kg
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("编辑训练重量")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(AppTheme.border)
+                .frame(height: 1)
+
+            VStack(spacing: 20) {
+                HStack(spacing: 10) {
+                    TextField("输入重量", text: $weightInput)
+                        .keyboardType(.decimalPad)
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .background(AppTheme.background.opacity(0.6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(AppTheme.border, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    HStack(spacing: 0) {
+                        ForEach(WeightUnit.allCases, id: \.self) { unit in
+                            let isSelected = weightUnit == unit
+                            Button {
+                                switchUnit(to: unit)
+                            } label: {
+                                Text(unit.label)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(isSelected ? AppTheme.background : AppTheme.textSecondary)
+                                    .frame(width: 46, height: 50)
+                                    .background(isSelected ? AppTheme.primary : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(AppTheme.background.opacity(0.6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                AppPrimaryButton(title: "保存", icon: "checkmark", cornerRadius: 12) {
+                    historyStore.updateWeight(recordID: record.id, newWeightKg: resolvedKg, newUnit: weightUnit)
+                    WeightUnitPreference.write(weightUnit)
+                    dismiss()
+                }
+
+                if record.weightKg != nil {
+                    Button("清除重量") {
+                        historyStore.updateWeight(recordID: record.id, newWeightKg: nil, newUnit: record.weightUnit)
+                        dismiss()
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            .padding(20)
+
+            Spacer()
+        }
+        .background(AppTheme.background)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func switchUnit(to newUnit: WeightUnit) {
+        guard newUnit != weightUnit else { return }
+        if let raw = Double(weightInput.trimmingCharacters(in: .whitespaces)), raw > 0 {
+            let converted: Double
+            if newUnit == .lb {
+                converted = WeightConverter.kgToLb(raw)
+            } else {
+                converted = WeightConverter.lbToKg(raw)
+            }
+            let rounded = (converted * 10).rounded() / 10
+            weightInput = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+        }
+        weightUnit = newUnit
+        WeightUnitPreference.write(newUnit)
     }
 }
 

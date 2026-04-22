@@ -71,6 +71,7 @@
 | `memory_cue` | string/null | 可选。一句记忆口令 |
 | `feedbacks` | array | 反馈项数组；`status=success` 时可为空，表示未发现需要重点纠正的问题 |
 | `low_confidence_reason` | string/null | 仅 `low_confidence` 时填写 |
+| `weight_kg` | float/null | 可选。请求时携带的训练重量（kg），后端回传。缺省时字段不出现。 |
 | `quota` | object | 最新配额快照 |
 
 ## feedbacks[]

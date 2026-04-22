@@ -26,14 +26,14 @@ struct APIClient {
         }
     }
 
-    func uploadAnalysis(installID: String, exerciseID: String, videoURL: URL) async throws -> AnalysisResult {
+    func uploadAnalysis(installID: String, exerciseID: String, videoURL: URL, weightKg: Double? = nil) async throws -> AnalysisResult {
         var request = URLRequest(url: baseURL.appending(path: "/v1/analysis"))
         request.httpMethod = "POST"
         request.setValue(installID, forHTTPHeaderField: "X-Install-ID")
 
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try multipartBody(boundary: boundary, exerciseID: exerciseID, videoURL: videoURL)
+        request.httpBody = try multipartBody(boundary: boundary, exerciseID: exerciseID, videoURL: videoURL, weightKg: weightKg)
 
         let (data, response) = try await session.data(for: request)
         logResponse(for: request, response: response, data: data)
@@ -79,7 +79,7 @@ struct APIClient {
         }
     }
 
-    private func multipartBody(boundary: String, exerciseID: String, videoURL: URL) throws -> Data {
+    private func multipartBody(boundary: String, exerciseID: String, videoURL: URL, weightKg: Double?) throws -> Data {
         let videoData: Data
         do {
             videoData = try Data(contentsOf: videoURL)
@@ -92,6 +92,11 @@ struct APIClient {
         body.appendString("--\(boundary)\r\n")
         body.appendString("Content-Disposition: form-data; name=\"exercise_id\"\r\n\r\n")
         body.appendString("\(exerciseID)\r\n")
+        if let weightKg {
+            body.appendString("--\(boundary)\r\n")
+            body.appendString("Content-Disposition: form-data; name=\"weight_kg\"\r\n\r\n")
+            body.appendString("\(weightKg)\r\n")
+        }
         body.appendString("--\(boundary)\r\n")
         body.appendString("Content-Disposition: form-data; name=\"video\"; filename=\"\(videoURL.lastPathComponent)\"\r\n")
         body.appendString("Content-Type: video/mp4\r\n\r\n")

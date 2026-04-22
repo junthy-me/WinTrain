@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -14,6 +15,7 @@ import (
 
 	"wintrain/backend/internal/analysis"
 	"wintrain/backend/internal/config"
+	"wintrain/backend/internal/domain"
 	"wintrain/backend/internal/entitlement"
 	"wintrain/backend/internal/quota"
 	"wintrain/backend/internal/subscription"
@@ -102,6 +104,89 @@ func TestAnalysisEndpointConsumesQuotaOnSuccess(t *testing.T) {
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func analysisRequestBody(t *testing.T, exerciseID string, weightKg string) (*bytes.Buffer, string) {
+	t.Helper()
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+
+	if err := writer.WriteField("exercise_id", exerciseID); err != nil {
+		t.Fatal(err)
+	}
+	if weightKg != "" {
+		if err := writer.WriteField("weight_kg", weightKg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	part, err := writer.CreateFormFile("video", "s1.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(filepath.Join("..", "..", "poc", "llm-spike", "testdata", "s1.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := io.Copy(part, file); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return body, writer.FormDataContentType()
+}
+
+func TestAnalysisEndpointEchoesWeightKg(t *testing.T) {
+	server := testServer(t)
+	body, contentType := analysisRequestBody(t, "squat", "100.5")
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/analysis", body)
+	request.Header.Set("Content-Type", contentType)
+	request.Header.Set("X-Install-ID", "device-weight-test")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+
+	var result domain.AnalysisResponse
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if result.WeightKg == nil {
+		t.Fatal("expected weight_kg in response, got nil")
+	}
+	if *result.WeightKg != 100.5 {
+		t.Errorf("expected weight_kg=100.5, got %v", *result.WeightKg)
+	}
+}
+
+func TestAnalysisEndpointWithoutWeightKg(t *testing.T) {
+	server := testServer(t)
+	body, contentType := analysisRequestBody(t, "squat", "")
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/analysis", body)
+	request.Header.Set("Content-Type", contentType)
+	request.Header.Set("X-Install-ID", "device-no-weight")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+
+	var result domain.AnalysisResponse
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if result.WeightKg != nil {
+		t.Errorf("expected weight_kg to be absent, got %v", *result.WeightKg)
 	}
 }
 

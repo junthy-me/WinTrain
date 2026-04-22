@@ -25,9 +25,18 @@ final class HistoryStore: ObservableObject {
             memoryCue: result.memoryCue,
             primaryFeedbackTitle: result.feedbacks.first?.title ?? result.overallSummary,
             localClipPath: localClipPath,
+            weightKg: result.weightKg,
+            weightUnit: WeightUnitPreference.read(),
             result: result
         )
         records.insert(record, at: 0)
+        save()
+    }
+
+    func updateWeight(recordID: UUID, newWeightKg: Double?, newUnit: WeightUnit) {
+        guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
+        records[index].weightKg = newWeightKg
+        records[index].weightUnit = newUnit
         save()
     }
 

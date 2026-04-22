@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +84,13 @@ func (s *Server) handleAnalysis(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
+	var weightKg *float64
+	if raw := strings.TrimSpace(request.FormValue("weight_kg")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			weightKg = &v
+		}
+	}
+
 	// Reserve quota atomically before starting the expensive LLM call.
 	// This prevents concurrent requests from both passing the quota gate.
 	if !s.entitlement.Reserve(installID) {
@@ -118,7 +126,14 @@ func (s *Server) handleAnalysis(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, domain.ErrInternal)
 		return
 	}
-	defer cleanup()
+	if s.config.DebugKeepUploads {
+		s.logger.Info("analysis_upload_retained",
+			slog.String("path", videoPath),
+			slog.String("filename", header.Filename),
+		)
+	} else {
+		defer cleanup()
+	}
 
 	sessionID := newSessionID()
 	result, err := s.analysis.Run(request.Context(), analysis.RunRequest{
@@ -127,6 +142,12 @@ func (s *Server) handleAnalysis(writer http.ResponseWriter, request *http.Reques
 		VideoPath:  videoPath,
 	})
 	if err != nil {
+		s.logger.Error("analysis_run_failed",
+			slog.String("session_id", sessionID),
+			slog.String("exercise_id", exerciseID),
+			slog.String("video_path", videoPath),
+			slog.Any("error", err),
+		)
 		writeError(writer, mapAnalysisError(err))
 		return
 	}
@@ -141,6 +162,7 @@ func (s *Server) handleAnalysis(writer http.ResponseWriter, request *http.Reques
 		MemoryCue:           result.MemoryCue,
 		Feedbacks:           result.Feedbacks,
 		LowConfidenceReason: result.LowConfidenceReason,
+		WeightKg:            weightKg,
 		Quota:               quotaSnapshot,
 	}
 
@@ -259,6 +281,12 @@ func writeJSON(writer http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(writer http.ResponseWriter, appErr *domain.AppError) {
+	slog.Error("http_error_response",
+		slog.Int("status", appErr.HTTPStatus),
+		slog.String("code", appErr.Code),
+		slog.String("message", appErr.Message),
+		slog.Bool("retryable", appErr.Retryable),
+	)
 	writeJSON(writer, appErr.HTTPStatus, map[string]any{
 		"error": appErr,
 	})

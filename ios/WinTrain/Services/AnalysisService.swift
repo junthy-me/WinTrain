@@ -17,11 +17,12 @@ final class AnalysisService {
         quotaStore.update(snapshot)
     }
 
-    func analyze(videoURL: URL, exerciseID: String) async throws -> AnalysisResult {
+    func analyze(videoURL: URL, exerciseID: String, weightKg: Double? = nil) async throws -> AnalysisResult {
         let result = try await apiClient.uploadAnalysis(
             installID: installIDStore.currentInstallID(),
             exerciseID: exerciseID,
-            videoURL: videoURL
+            videoURL: videoURL,
+            weightKg: weightKg
         )
         quotaStore.update(result.quota)
         return result

@@ -3,15 +3,17 @@
 ## Purpose
 
 定义 WinTrain MVP 中 iOS 客户端与 Go 后端之间的核心 HTTP 接口契约，覆盖上传、分析、配额、订阅和错误语义。
-
 ## Requirements
-
 ### Requirement: Backend SHALL expose stable MVP analysis APIs
-The system SHALL expose stable HTTP APIs for video upload, analysis submission, quota retrieval, and subscription activation that match the documented request and response structures used by the iOS client.
+The system SHALL expose stable HTTP APIs for video upload, analysis submission, quota retrieval, and subscription activation that match the documented request and response structures used by the iOS client. The analysis submission request SHALL accept an optional `weight_kg` field, and the analysis response SHALL echo that value back when present.
 
-#### Scenario: Client submits an analysis request
-- **WHEN** the iOS client submits a valid analysis request with device identity and video payload
-- **THEN** the backend returns a structured analysis response or a structured error response using the documented contract
+#### Scenario: Client submits an analysis request with weight
+- **WHEN** the iOS client submits a valid analysis request with an optional `weight_kg` field present
+- **THEN** the backend accepts the field, persists it with the analysis record, and returns it in the response
+
+#### Scenario: Client submits an analysis request without weight
+- **WHEN** the iOS client submits a valid analysis request without a `weight_kg` field
+- **THEN** the backend processes normally and the response omits the `weight_kg` field
 
 #### Scenario: Client requests quota snapshot
 - **WHEN** the iOS client calls the quota endpoint
@@ -46,3 +48,4 @@ The API contract SHALL define machine-readable error codes for quota exhaustion,
 #### Scenario: Invalid request payload
 - **WHEN** a client submits a malformed or unsupported request
 - **THEN** the backend returns a documented validation error code and message shape
+

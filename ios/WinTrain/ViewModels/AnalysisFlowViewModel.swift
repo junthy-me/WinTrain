@@ -4,6 +4,7 @@ import Foundation
 final class AnalysisFlowViewModel: ObservableObject {
     @Published var selectedExercise: Exercise?
     @Published var selectedVideoURL: URL?
+    @Published var pendingWeightKg: Double?
     @Published var isSubmitting = false
     @Published var latestResult: AnalysisResult?
     @Published var latestClipPath: String?
@@ -28,9 +29,10 @@ final class AnalysisFlowViewModel: ObservableObject {
         self.analysisService === analysisService && self.historyStore === historyStore
     }
 
-    func prepare(exercise: Exercise, videoURL: URL) {
+    func prepare(exercise: Exercise, videoURL: URL, weightKg: Double? = nil) {
         selectedExercise = exercise
         selectedVideoURL = videoURL
+        pendingWeightKg = weightKg
         resetResult()
     }
 
@@ -56,7 +58,7 @@ final class AnalysisFlowViewModel: ObservableObject {
             }
 
             uploadProgress = 0.5
-            let result = try await analyzeWithRetry(videoURL: importedVideoURL, exerciseID: selectedExercise.id)
+            let result = try await analyzeWithRetry(videoURL: importedVideoURL, exerciseID: selectedExercise.id, weightKg: pendingWeightKg)
             uploadProgress = 0.9
             latestResult = result
             latestClipPath = try? await exportPrimaryClipIfNeeded(from: importedVideoURL, result: result)
@@ -77,18 +79,19 @@ final class AnalysisFlowViewModel: ObservableObject {
     func resetFlow() {
         selectedExercise = nil
         selectedVideoURL = nil
+        pendingWeightKg = nil
         isSubmitting = false
         retryAttempted = false
         resetResult()
     }
 
-    private func analyzeWithRetry(videoURL: URL, exerciseID: String) async throws -> AnalysisResult {
+    private func analyzeWithRetry(videoURL: URL, exerciseID: String, weightKg: Double?) async throws -> AnalysisResult {
         do {
-            return try await analysisService.analyze(videoURL: videoURL, exerciseID: exerciseID)
+            return try await analysisService.analyze(videoURL: videoURL, exerciseID: exerciseID, weightKg: weightKg)
         } catch {
             guard retryAttempted == false else { throw error }
             retryAttempted = true
-            let result = try await analysisService.analyze(videoURL: videoURL, exerciseID: exerciseID)
+            let result = try await analysisService.analyze(videoURL: videoURL, exerciseID: exerciseID, weightKg: weightKg)
             retryAttempted = false
             return result
         }

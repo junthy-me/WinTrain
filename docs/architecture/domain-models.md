@@ -102,13 +102,13 @@ HistoryRecord
 - memory_cue: string?
 - primary_feedback_title: string
 - local_clip_path: string?
+- weight_kg: float?         （可选，用户拍摄前输入或事后在详情页手动编辑；始终以 kg 存储）
 ```
 
 ## 非模型字段
 
 MVP v1 不把以下字段纳入核心领域模型：
 
-- 重量
-- 次数
+- 次数（reps）
 - 原始视频持久化路径
 - 云端历史同步状态
